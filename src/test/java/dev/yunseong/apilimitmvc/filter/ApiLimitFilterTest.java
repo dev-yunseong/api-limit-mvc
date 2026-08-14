@@ -4,12 +4,14 @@ import java.time.Duration;
 import java.util.List;
 
 import dev.yunseong.apilimitmvc.domain.ClientIpResolver;
+import dev.yunseong.apilimitmvc.domain.CookieFactor;
 import dev.yunseong.apilimitmvc.domain.HeaderClientIpResolver;
 import dev.yunseong.apilimitmvc.domain.IPFactor;
 import dev.yunseong.apilimitmvc.domain.LimitRule;
 import dev.yunseong.apilimitmvc.storage.InMemoryRateLimitStorage;
 import dev.yunseong.apilimitmvc.storage.RateLimitStorage;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -110,6 +112,25 @@ class ApiLimitFilterTest {
 
             assertThat(send(filter, request)).isEqualTo(HttpStatus.OK.value());
         }
+    }
+
+    @Test
+    void aCookielessRequestIsServedRatherThanFailingTheFilter() throws Exception {
+        // isAllowed() runs before the chain, so anything thrown while deriving the
+        // key escapes the filter and the caller gets a 500 instead of a response.
+        LimitRule<String> rule = new LimitRule<>(PATH, 1, Duration.ofDays(1), new CookieFactor());
+        ApiLimitFilter filter = new ApiLimitFilter(List.of(rule), storage);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", PATH);
+        request.setServletPath(PATH);
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).isNotNull();
     }
 
     @Test

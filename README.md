@@ -8,7 +8,7 @@ To use this library, add it as a dependency to your `build.gradle` file.
 
 ```groovy
 dependencies {
-    implementation 'dev.yunseong:api-limit-mvc:0.1.0'
+    implementation 'dev.yunseong:api-limit-mvc:0.1.1'
 }
 ```
 
