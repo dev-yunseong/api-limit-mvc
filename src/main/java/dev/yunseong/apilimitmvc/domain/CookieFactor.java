@@ -18,7 +18,12 @@ public class CookieFactor implements Factor<String> {
     @Override
     public String getKey(HttpServletRequest request, HttpServletResponse response) {
 
-        String value  = Arrays.stream(request.getCookies())
+        // Null, not empty, when the request carries no cookies at all — which is
+        // exactly the case this factor exists to serve: a caller who has not been
+        // issued one yet.
+        Cookie[] cookies = request.getCookies();
+
+        String value = cookies == null ? null : Arrays.stream(cookies)
                 .filter(cookie -> cookie.getName().equals(API_LIMIT_KEY))
                 .findFirst()
                 .map(Cookie::getValue)
