@@ -4,6 +4,7 @@
 ![Spring Boot 4.0.1](https://img.shields.io/badge/Spring%20Boot%204.0.1-528321?style=flat-square&logo=springboot&logoColor=white)
 ![Spring MVC](https://img.shields.io/badge/Spring%20MVC-327446?style=flat-square&logo=spring&logoColor=white)
 ![Gradle](https://img.shields.io/badge/Gradle-02303A?style=flat-square&logo=gradle&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
 ## 📋 프로젝트 개요
 
@@ -15,7 +16,7 @@ API 경로별로 이용자의 요청 횟수를 제한하는 Spring Boot 라이�
 - **이용자 식별** — IP 주소나 쿠키를 사용하거나 서비스에서 식별 키를 직접 정의합니다.
 - **슬라이딩 윈도우** — 새 요청이 들어올 때마다 직전 집계 기간의 허용 기록을 확인합니다.
 
-[설계](#요청-제한-규칙과-이용자-식별) · [동작 예시](#분당-2회-제한-예시) · [설치](#설치) · [설정](#설정) · [프록시 환경](#프록시-환경-설정) · [Spring WebFlux 버전](https://github.com/dev-yunseong/api-limit-webflux)
+[배포 구조](#deployment) · [설계](#요청-제한-규칙과-이용자-식별) · [동작 예시](#분당-2회-제한-예시) · [설치](#설치) · [설정](#설정) · [프록시 환경](#프록시-환경-설정) · [Spring WebFlux 버전](https://github.com/dev-yunseong/api-limit-webflux)
 
 ## 🛠 기술 스택
 
@@ -32,6 +33,25 @@ flowchart LR
     D -->|예| F
     D -->|아니요| E[HTTP 429]
 ```
+
+<a id="deployment"></a>
+
+## 📦 배포 아키텍처
+
+이 라이브러리는 Maven 패키지로 배포합니다. 사용하는 서비스가 Gradle 의존성으로 추가하면 해당 애플리케이션 안에서 Servlet Filter가 요청을 검사합니다.
+
+```mermaid
+flowchart TB
+    A["main 푸시"] --> B["GitHub Actions · JDK 21"]
+    B -->|Gradle publish| C["GitHub Packages · api-limit-mvc"]
+    C -->|의존성 다운로드| D["서비스 빌드"]
+    D --> E["Spring Boot 애플리케이션"]
+    E --> F["Servlet Filter"]
+```
+
+[배포 워크플로](.github/workflows/publish.yml)는 `main`에 푸시하면 `./gradlew publish`를 실행합니다. [게시 설정](gradle/publish.gradle)에서 패키지 이름과 Maven 저장소 주소를 확인할 수 있습니다.
+
+**운영 시 주의 사항** — 서비스를 여러 인스턴스로 실행하면 각 인스턴스의 메모리에 요청 시각 목록이 따로 생깁니다. 한 이용자의 요청이 여러 인스턴스로 분산되면 서비스 전체의 허용 횟수는 인스턴스 한 곳의 설정값을 넘을 수 있습니다.
 
 ## 📁 프로젝트 구조
 
