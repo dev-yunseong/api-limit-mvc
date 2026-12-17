@@ -35,37 +35,44 @@ API 경로별로 요청 횟수를 제한하는 Spring Boot 라이브러리입니
 
 | 요청 시각 | 0초 | 50초 | 55초 | 61초 | 62초 |
 | --- | --- | --- | --- | --- | --- |
-| MVC · 슬라이딩 윈도우 | 허용 | 허용 | 429 | 허용 | **429** |
-| WebFlux · 고정 윈도우 | 허용 | 허용 | 429 | 허용 | **허용** |
+| 처리 결과 | 허용 | 허용 | 429 | 허용 | **429** |
 
-MVC는 최근 1분 동안 이미 두 번(50초, 61초) 허용했으므로 **62초 요청을 차단**합니다. WebFlux는 61초부터 새로 집계하므로 두 번째 요청을 허용합니다.
+**슬라이딩 윈도우** 방식으로 최근 1분 동안 허용한 요청만 집계합니다. 62초에는 50초와 61초의 기록이 남아 있어 HTTP 429를 반환합니다.
 
 ### 기본 저장소 구현
 
 ```java
-timestamps.removeIf(timestamp -> now - timestamp > duration.toMillis());
-
-if (timestamps.size() < limit) {
-    timestamps.add(now);
-    return true;
-}
-
-return false;
+boolean[] allowed = {false};
+storage.compute(window, (k, existing) -> {
+    var timestamps = existing == null ? new ArrayDeque<Long>() : existing;
+    long now = nowMillis.getAsLong();
+    while (!timestamps.isEmpty() && now - timestamps.getFirst() > k.durationMillis()) {
+        timestamps.removeFirst();
+    }
+    if (timestamps.size() < limit) {
+        timestamps.addLast(now);
+        allowed[0] = true;
+    }
+    return timestamps;
+});
+return allowed[0];
 ```
 
-허용한 시각만 저장하며, 정확히 60초 전의 기록도 포함합니다. 메서드에 `synchronized`를 적용해 키가 달라도 한 번에 한 요청만 검사합니다.
+같은 키와 집계 기간에 대해 만료 기록 제거와 한도 검사를 한 번에 처리합니다. 정확히 60초 전의 요청은 집계에 포함합니다.
 
-[슬라이딩 윈도우 검사 · InMemoryRateLimitStorage.java L20–27](https://github.com/dev-yunseong/api-limit-mvc/blob/ef4a1cd4d09d3ce7871f90d6ef786581d1af60c8/src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java#L20-L27) · [필터 테스트](src/test/java/dev/yunseong/apilimitmvc/filter/ApiLimitFilterTest.java)
+[저장소 구현](https://github.com/dev-yunseong/api-limit-mvc/blob/87a8b11c419e1d62d23995e4f5e2132e7a0c9630/src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java#L31-L44) · [집계 테스트](src/test/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorageTest.java) · [필터 테스트](src/test/java/dev/yunseong/apilimitmvc/filter/ApiLimitFilterTest.java)
 
 ## 🚀 시작하기
 
 ### 설치
 
+아래 예시는 `0.2.0` 배포 후 사용할 수 있습니다.
+
 [GitHub Packages](https://github.com/dev-yunseong/api-limit-mvc/packages)의 [Maven 저장소](gradle/publish.gradle)를 설정하고 [build.gradle](build.gradle)에 의존성을 추가합니다.
 
 ```groovy
 dependencies {
-    implementation 'dev.yunseong:api-limit-mvc:0.1.1'
+    implementation 'dev.yunseong:api-limit-mvc:0.2.0'
 }
 ```
 
