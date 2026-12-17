@@ -14,7 +14,7 @@ API 경로별로 요청 횟수를 제한하는 Spring Boot 라이브러리입니
 
 ## ⚙️ 제한 정책과 요청 처리
 
-![설정 파일과 사용자 정의 규칙을 적용해 요청을 다음 필터로 넘기거나 HTTP 429를 반환하는 과정](docs/request-flow.svg)
+![필터가 경로별 규칙을 선택하고 Factor로 키를 추출한 뒤 교체 가능한 RateLimitStorage에서 한도를 검사하는 과정](docs/request-flow.svg)
 
 [Spring Boot 자동 설정](src/main/java/dev/yunseong/apilimitmvc/config/ApiLimitAutoConfiguration.java)이 YAML 규칙과 서비스에서 등록한 `LimitRule` 빈을 합칩니다. [필터](src/main/java/dev/yunseong/apilimitmvc/filter/ApiLimitFilter.java)는 경로에 맞는 규칙 중 하나라도 한도를 넘으면 HTTP 429를 반환하고, 그 외에는 요청을 다음 필터로 넘깁니다.
 
@@ -29,7 +29,11 @@ API 경로별로 요청 횟수를 제한하는 Spring Boot 라이브러리입니
 
 `COOKIE` 설정에서 요청에 `api_limit` 쿠키가 없으면 하루 동안 유효한 쿠키를 새로 발급합니다.
 
-다른 기준으로 집계하려면 [`Factor`](src/main/java/dev/yunseong/apilimitmvc/domain/Factor.java)를 구현해 `LimitRule` 빈에 지정합니다. 기본 [인메모리 저장소](src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java)는 서버 인스턴스별로 한도를 관리합니다.
+다른 기준으로 집계하려면 [`Factor`](src/main/java/dev/yunseong/apilimitmvc/domain/Factor.java)를 구현해 `LimitRule` 빈에 지정합니다.
+
+### 저장소 교체
+
+기본 [인메모리 저장소](src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java)는 서버 인스턴스별로 한도를 관리합니다. 여러 서버가 한도를 공유하려면 Redis 등 외부 저장소에 연결하는 [`RateLimitStorage<Object>`](src/main/java/dev/yunseong/apilimitmvc/storage/RateLimitStorage.java) 구현체를 빈으로 등록합니다.
 
 ## 분당 2회 제한 예시
 
@@ -60,7 +64,7 @@ return allowed[0];
 
 같은 키와 집계 기간에 대해 만료 기록 제거와 한도 검사를 한 번에 처리합니다. 정확히 60초 전의 요청은 집계에 포함합니다.
 
-[저장소 구현](https://github.com/dev-yunseong/api-limit-mvc/blob/87a8b11c419e1d62d23995e4f5e2132e7a0c9630/src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java#L31-L44) · [집계 테스트](src/test/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorageTest.java) · [필터 테스트](src/test/java/dev/yunseong/apilimitmvc/filter/ApiLimitFilterTest.java)
+[저장소 구현](https://github.com/dev-yunseong/api-limit-mvc/blob/87a8b11c419e1d62d23995e4f5e2132e7a0c9630/src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java#L31-L44) · [집계 테스트](src/test/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorageTest.java) · [저장소 교체 테스트](src/test/java/dev/yunseong/apilimitmvc/config/ApiLimitAutoConfigurationTest.java) · [필터 테스트](src/test/java/dev/yunseong/apilimitmvc/filter/ApiLimitFilterTest.java)
 
 ## 🚀 시작하기
 
