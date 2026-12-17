@@ -1,39 +1,83 @@
-# API Rate Limiter for Spring MVC
+# Spring MVC용 API Rate Limiter
 
-This library provides a simple way to add API rate limiting to your Spring MVC application. It uses an in-memory storage for tracking request counts.
+![Java 21](https://img.shields.io/badge/Java%2021-ED8B00?style=flat-square&logo=openjdk&logoColor=white)
+![Spring Boot 4.0.1](https://img.shields.io/badge/Spring%20Boot%204.0.1-528321?style=flat-square&logo=springboot&logoColor=white)
+![Spring MVC](https://img.shields.io/badge/Spring%20MVC-327446?style=flat-square&logo=spring&logoColor=white)
+![Gradle](https://img.shields.io/badge/Gradle-02303A?style=flat-square&logo=gradle&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
-## Installation
+API 경로별로 요청 횟수를 제한하는 Spring Boot 라이브러리입니다.
 
-To use this library, add it as a dependency to your `build.gradle` file.
+[요청 처리](#filter) · [집계 기준](#factor) · [동작 예시](#분당-2회-제한-예시) · [설치](#설치) · [설정](#설정) · [프록시 환경](#프록시-환경-설정) · [Spring WebFlux 버전](https://github.com/dev-yunseong/api-limit-webflux)
 
-```groovy
-dependencies {
-    implementation 'dev.yunseong:api-limit-mvc:0.1.1'
+<a id="filter"></a>
+
+## 제한 정책과 요청 처리
+
+![필터가 경로별 규칙을 선택하고 Factor로 키를 추출한 뒤 교체 가능한 RateLimitStorage에서 한도를 검사하는 과정](docs/request-flow.svg)
+
+[Spring Boot 자동 설정](src/main/java/dev/yunseong/apilimitmvc/config/ApiLimitAutoConfiguration.java)이 YAML 규칙과 서비스에서 등록한 `LimitRule` 빈을 합칩니다.<br>
+[필터](src/main/java/dev/yunseong/apilimitmvc/filter/ApiLimitFilter.java)는 경로에 맞는 규칙 중 하나라도 한도를 넘으면 HTTP 429를 반환하고, 그 외에는 요청을 다음 필터로 넘깁니다.
+
+<a id="factor"></a>
+
+## 집계 기준
+
+| YAML `factor` | 기본 구현체 | 집계 키 |
+| --- | --- | --- |
+| `IP` | [`IPFactor`](src/main/java/dev/yunseong/apilimitmvc/domain/IPFactor.java) | 클라이언트 IP 주소 |
+| `COOKIE` | [`CookieFactor`](src/main/java/dev/yunseong/apilimitmvc/domain/CookieFactor.java) | `api_limit` 쿠키 값 |
+
+`COOKIE` 설정에서 요청에 `api_limit` 쿠키가 없으면 하루 동안 유효한 쿠키를 새로 발급합니다.
+
+### 예시) 사용자 ID로 요청 제한하기
+
+인증 필터가 먼저 로그인 여부를 확인하고 요청 속성에 `userId`를 `Long`으로 저장한다고 가정합니다.<br>
+미인증 요청은 인증 필터에서 차단합니다.
+
+```java
+@Bean
+LimitRule<Long> reportLimit() {
+    Factor<Long> userId = (request, response) ->
+        Objects.requireNonNull((Long) request.getAttribute("userId"));
+    return new LimitRule<>("/reports/**", 2, Duration.ofMinutes(1), userId);
 }
 ```
 
-## Configuration
+[`Factor`](src/main/java/dev/yunseong/apilimitmvc/domain/Factor.java)가 사용자 ID를 집계 키로 반환합니다. 같은 IP를 사용해도 계정마다 `/reports/**`에 분당 2회씩 요청할 수 있습니다.
 
-You can configure the rate limiting rules in your `application.yml` or `application.properties` file.
+### 저장소 교체
 
-The following properties are available:
+기본 [인메모리 저장소](src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java)는 서버 인스턴스별로 한도를 관리합니다.<br>
+여러 서버가 한도를 공유하려면 Redis 등 외부 저장소에 연결하는 [`RateLimitStorage<Object>`](src/main/java/dev/yunseong/apilimitmvc/storage/RateLimitStorage.java) 구현체를 빈으로 등록합니다.
 
-- `api-limit.rules`: A list of rate limiting rules.
-- `api-limit.client-ip-header`: Header carrying the visitor address for `factor: IP`.
-  Unset by default — see [Running behind a proxy](#running-behind-a-proxy).
+## 분당 2회 제한 예시
 
-Each rule has the following properties:
+| 요청 시각 | 0초 | 50초 | 55초 | 61초 | 62초 |
+| --- | --- | --- | --- | --- | --- |
+| 처리 결과 | 허용 | 허용 | 429 | 허용 | **429** |
 
-- `path`: A path pattern to match against the request path.
-- `limit`: The number of allowed requests within the specified duration.
-- `duration`: The time window for the rate limit (e.g., `1s`, `1m`, `1h`).
-- `factor`: The criteria for rate limiting, `IP` or `COOKIE`.
+같은 사용자의 요청을 **슬라이딩 윈도우** 방식으로 집계합니다.<br>
+62초에는 직전 1분 동안 이미 두 번(50초, 61초) 허용했으므로 HTTP 429를 반환합니다.
 
-### Example
+[저장소 구현](https://github.com/dev-yunseong/api-limit-mvc/blob/87a8b11c419e1d62d23995e4f5e2132e7a0c9630/src/main/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorage.java#L31-L44) · [집계 테스트](src/test/java/dev/yunseong/apilimitmvc/storage/InMemoryRateLimitStorageTest.java) · [저장소 교체 테스트](src/test/java/dev/yunseong/apilimitmvc/config/ApiLimitAutoConfigurationTest.java) · [필터 테스트](src/test/java/dev/yunseong/apilimitmvc/filter/ApiLimitFilterTest.java)
 
-Here's an example of how to configure a rate limit of 100 requests per minute for all requests to `/api/**`.
+## 시작하기
 
-**application.yml**
+### 설치
+
+아래 예시는 `0.2.0` 배포 후 사용할 수 있습니다.
+
+[GitHub Packages](https://github.com/dev-yunseong/api-limit-mvc/packages)의 [Maven 저장소](gradle/publish.gradle)를 설정하고 [build.gradle](build.gradle)에 의존성을 추가합니다.
+
+```groovy
+dependencies {
+    implementation 'dev.yunseong:api-limit-mvc:0.2.0'
+}
+```
+
+### 설정
+
 ```yaml
 api-limit:
   rules:
@@ -43,26 +87,17 @@ api-limit:
       factor: IP
 ```
 
-This will limit the number of requests from a single IP address to 100 per minute for all endpoints under `/api/`. If the limit is exceeded, the server will respond with a `429 Too Many Requests` status code.
+`application.yml`에서 `/api/**` 전체에 IP당 분당 100회를 허용합니다.
 
-## Running behind a proxy
+### 프록시 환경 설정
 
-`factor: IP` counts against the socket peer. That is the visitor only when nothing
-sits in front of the application, or when the proxy is one
-`server.forward-headers-strategy` recognises as trusted — Tomcat's `RemoteIpValve`
-matches private ranges only, so any CDN with public edge addresses (Cloudflare,
-for one) is **not** recognised.
+프록시 IP로 모든 이용자가 한도를 공유한다면 `client-ip-header`에 실제 이용자 IP를 전달하는 헤더를 지정하세요.
 
-When the proxy is not recognised, every visitor arrives with the same peer
-address, shares a single bucket, and the rule's `limit` becomes a site-wide quota
-instead of a per-visitor one. Nothing errors; the limiter just quietly changes
-meaning.
-
-If your proxy forwards the original address in a header, name it:
+> **헤더 위조 방지** — 원본 서버로 직접 접근하지 못하도록 차단하고 프록시가 외부에서 들어온 헤더를 실제 이용자 IP로 덮어쓰도록 설정하세요.
 
 ```yaml
 api-limit:
-  client-ip-header: CF-Connecting-IP   # X-Real-IP behind nginx, and so on
+  client-ip-header: CF-Connecting-IP   # nginx 설정에 따라 X-Real-IP 등으로 변경
   rules:
     - path: /api/**
       limit: 100
@@ -70,23 +105,18 @@ api-limit:
       factor: IP
 ```
 
-The header is read when it is present and holds an IP literal; otherwise the
-socket peer is used. Values that are not addresses — host names, comma-separated
-chains — are ignored rather than stored as-is.
+헤더 값이 단일 IP 주소일 때만 해당 주소를 사용합니다. 헤더가 없거나 값이 유효하지 않으면 연결 상대의 주소를 사용합니다.
 
-> **The origin must refuse requests that bypass the proxy.** A named header is
-> trustworthy because the proxy overwrites whatever the client sent — which only
-> holds on the path through the proxy. Anyone who can reach the origin directly
-> can otherwise send any value they like, pick their own bucket, and ignore the
-> limit. Restrict inbound traffic to the proxy's address ranges, or use a tunnel.
-> This is why no header is trusted unless you name one.
+<details>
+<summary>이용자 IP 판별 방식 변경</summary>
 
-For anything this does not model, define a `ClientIpResolver` bean and the
-auto-configuration will back off:
+`ClientIpResolver` 빈을 등록하면 기본 구현을 대체합니다.
 
 ```java
 @Bean
 ClientIpResolver clientIpResolver() {
-    return request -> /* your own derivation */;
+    return request -> /* 이용자 IP 주소를 반환하는 식 */;
 }
 ```
+
+</details>
